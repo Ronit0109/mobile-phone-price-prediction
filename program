@@ -1,0 +1,200 @@
+import torch
+from torch.utils.data import DataLoader, TensorDataset
+import torch.optim as optim
+import torch.nn as nn
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import confusion_matrix
+from pylab import savefig
+from sklearn.metrics import r2_score
+
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(torch.__version__)
+train_data = pd.read_csv('/content/train.csv')   # '/content/Auto_data.csv'
+test_data = pd.read_csv('/content/test.csv')
+print(train_data.describe())
+print(train_data.columns)
+     print(train_data.price_range[:10])
+print(train_data.info())
+print("="*50)
+print(test_data.info())
+     test_cols = test_data.columns.to_numpy()
+train_cols = train_data.columns.to_numpy()
+print(len(train_cols), len(test_cols))
+print(train_data.columns)
+print(test_data.columns)
+
+diff = set(test_cols) - set(train_cols)
+print("diff: ", diff)
+     
+X = train_data.iloc[:, 0:len(train_cols)- 1]
+y = train_data.iloc[:, -1]
+
+X_std = X.std()
+X_mean = X.mean()
+y_std = y.std()
+y_mean = y.mean()
+
+X = (X - X.mean()) / X.std()
+y = (y- y.mean()) / y.std()
+
+X, y = X.to_numpy(), y.to_numpy()
+print(type(X), type(y))
+corr_matrix = train_data.corr()
+top_corr_features = corr_matrix.index
+
+plt.figure(figsize=(20, 20))
+
+# plot the heatmap
+h_map = sns.heatmap(train_data[top_corr_features].corr(), annot=True, cmap="RdYlGn")
+h_map_fig = h_map.get_figure()
+h_map_fig.savefig('h_map.jpg', dpi=400)
+     class MobilePricePredictor(nn.Module):
+    def __init__(self, n_features, n_hidden, n_out):
+        super().__init__()
+        self.fc1 = nn.Linear(n_features, n_hidden)
+        self.fc2 = nn.Linear(n_hidden, 200)
+        self.fc3 = nn.Linear(200, 100)
+        self.fc4 = nn.Linear(100, n_out)
+        self.act = nn.ReLU()
+        
+    def forward(self, x):
+        out = self.fc1(x)
+        out = self.act(out)
+        out = self.fc2(out)
+        out = self.act(out)
+        out = self.fc3(out)
+        out = self.act(out)
+        out = self.fc4(out)
+        return out
+    
+X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=42, test_size=0.3)
+
+X_train = torch.from_numpy(X_train)
+X_test = torch.from_numpy(X_test)
+y_train = torch.from_numpy(y_train).type(torch.FloatTensor)
+y_test = torch.from_numpy(y_test).type(torch.FloatTensor)
+print(X_train.shape, y_train.shape, type(y_train), type(X_train))
+train_dataset = TensorDataset(X_train, y_train)
+test_dataset = TensorDataset(X_test, y_test)
+
+train_loader = DataLoader(dataset=train_dataset, batch_size=100, shuffle=True) 
+test_loader = DataLoader(dataset=train_dataset, batch_size=100, shuffle=False)
+     m, n = X_train.shape
+
+model = MobilePricePredictor(n, 100, 1)
+optimizer = optim.SGD(model.parameters(), lr=0.01)
+criterion = nn.MSELoss()
+
+def train(epochs):
+    model.train()
+    count = 0
+    
+    loss_list, iters, accuracy_list = [], [], []
+    
+    for e in range(epochs):
+        running_loss = 0.0
+        for X, y in train_loader:
+            optimizer.zero_grad()
+            out = model(X.float())
+            loss = criterion(out, y.view(-1, 1))
+            loss.backward()
+            optimizer.step()
+            count += 1
+            running_loss += loss.item()
+            if count % 50 == 0:
+                iters.append(count)
+                loss_list.append(loss.item())
+                score = r2_score(y.numpy(), out.data[:,0].numpy())
+                accuracy_list.append(score)
+        print("running_loss= ", running_loss)
+    print("Finished Traininig")
+    return loss_list, iters, accuracy_list
+
+
+
+def test():
+    
+    model.eval()
+    mse = rmse = total = 0
+    accuracy_list = []
+    test_losses = []
+    scores = []
+    with torch.no_grad():
+
+        for X, y in test_loader:
+
+            pred = model(X.float())
+            y_pred = pred.data[:,0].numpy()
+            score = r2_score(y_pred, y.view(-1, 1).numpy())
+            #print(f"type of y_pred= {type(y_pred)} and y= {type(y.numpy())}")
+            #print(f"length of y_pred= {len(y_pred)} and for y= {len(y.numpy())}")
+            loss = criterion(pred, y.view(-1, 1))
+            mse = torch.sum((pred-y.view(-1, 1))**2) / len(y)
+            rmse = torch.sqrt(mse).item()
+            #print(f" mean squared error = {acc}")
+            loss_rmse = torch.sqrt(loss)
+            test_losses.append(loss_rmse.item())
+            accuracy_list.append(rmse)
+            scores.append(score)
+            
+
+    return accuracy_list, test_losses, scores
+
+def show_results(losses, iters, *accs):
+    plt.plot(iters, losses, color="blue")
+    plt.xlabel("iterations")
+    plt.ylabel("losses")
+    plt.title("loss over iterations")
+    plt.show()
+    
+    if accs:
+        
+        #iters = iters[:len(*accs)]
+        #print("iters length in show results: ", len(iters))
+        plt.plot(iters, *accs, color="red")
+        plt.xlabel("iterations")
+        plt.ylabel("accuracy")
+        plt.title("Accuracy over iterations")
+        plt.show()
+losses, iters, train_scores = train(1000)
+accs, test_losses, scores = test()
+print("loss_list => ", losses[:20])
+print("="*50)
+print("iterations => ", iters[:20])
+print("="*50)
+print("accuracy_list => ", accs[:20])
+print("="*50)
+print("test_loss_list => ", test_losses[:20])
+print("="*50)
+print("test scores", scores[:30])
+print("="*50)
+print("train scores => ", train_scores[:30])
+print("="*50)
+#rint(f"lenght losses= {len(losses)} and length of iters= {len(iters)} and length of accuracy list = {len(accs)} and scores= {len(scores)} and train_score= {len(train_scores)}")
+show_results(losses, iters, train_scores)
+     from sklearn.linear_model import LinearRegression
+    
+lr = LinearRegression()
+lr.fit(X_train, y_train)
+     print(lr.score(X_train.numpy(), y_train.numpy()))
+
+print(lr.score(X_test.numpy(), y_test.numpy()))
+with torch.no_grad():
+
+    predictions = model(X_test.float())
+     print(predictions.shape)
+    predictions = predictions.data[:,0]
+    
+    score = r2_score(predictions.numpy(), y_test.numpy())
+    print("test score= ", score)
+    
+    df = pd.DataFrame({"predictions": predictions.numpy(), "targets": y_test.numpy()})
+    print(df.head(10))
+plt.scatter(X_test.data[:,0].numpy(), y_test, c="b")
+plt.scatter(X_test.data[:,0].numpy(), predictions, c="r")
+plt.show()
